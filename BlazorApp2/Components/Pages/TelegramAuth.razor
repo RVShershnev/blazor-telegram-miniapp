@@ -1,0 +1,170 @@
+@page "/telegram-auth"
+@using BlazorApp2.Models
+@using BlazorApp2.Services
+@inject IJSRuntime JSRuntime
+@inject ITelegramAuthService TelegramAuthService
+@inject ILogger<TelegramAuth> Logger
+@rendermode InteractiveServer
+
+<PageTitle>Telegram Authentication</PageTitle>
+
+<div class="container mt-4">
+    @if (!_isInitialized)
+    {
+        <div class="text-center">
+            <div class="spinner-border" role="status">
+                <span class="visually-hidden">Загрузка...</span>
+            </div>
+            <p class="mt-2">Инициализация Telegram Web App...</p>
+        </div>
+    }
+    else if (_user == null)
+    {
+        <div class="card">
+            <div class="card-body text-center">
+                <h5 class="card-title">Аутентификация через Telegram</h5>
+                <p class="card-text">Нажмите кнопку для входа через Telegram</p>
+                <button class="btn btn-primary" @onclick="Authenticate">Войти через Telegram</button>
+                @if (!string.IsNullOrEmpty(_errorMessage))
+                {
+                    <div class="alert alert-danger mt-3" role="alert">
+                        @_errorMessage
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="card">
+            <div class="card-body">
+                <h5 class="card-title">Добро пожаловать!</h5>
+                <div class="mb-3">
+                    @if (!string.IsNullOrEmpty(_user.PhotoUrl))
+                    {
+                        <img src="@_user.PhotoUrl" alt="Avatar" class="rounded-circle me-3" style="width: 64px; height: 64px;" />
+                    }
+                    <div class="d-inline-block">
+                        <strong>@_user.FirstName @_user.LastName</strong>
+                        @if (!string.IsNullOrEmpty(_user.Username))
+                        {
+                            <div class="text-muted">@@@_user.Username</div>
+                        }
+                    </div>
+                </div>
+                <div class="mb-2">
+                    <strong>ID:</strong> @_user.Id
+                </div>
+                @if (!string.IsNullOrEmpty(_user.LanguageCode))
+                {
+                    <div class="mb-2">
+                        <strong>Язык:</strong> @_user.LanguageCode
+                    </div>
+                }
+                @if (_user.IsPremium)
+                {
+                    <div class="mb-2">
+                        <span class="badge bg-warning">Premium</span>
+                    </div>
+                }
+                <button class="btn btn-secondary mt-3" @onclick="Logout">Выйти</button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private bool _isInitialized = false;
+    private TelegramUser? _user;
+    private string _errorMessage = string.Empty;
+    private IJSObjectReference? _telegramWebApp;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                _telegramWebApp = await JSRuntime.InvokeAsync<IJSObjectReference>(
+                    "import", "./js/telegram-webapp.js");
+                
+                await _telegramWebApp.InvokeVoidAsync("initialize");
+                
+                // Проверяем, есть ли уже данные пользователя
+                var initData = await _telegramWebApp.InvokeAsync<string>("getInitData");
+                if (!string.IsNullOrEmpty(initData))
+                {
+                    await ValidateAndSetUser(initData);
+                }
+                
+                _isInitialized = true;
+                StateHasChanged();
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Ошибка при инициализации Telegram Web App");
+                _errorMessage = "Не удалось инициализировать Telegram Web App. Убедитесь, что приложение открыто через Telegram.";
+                _isInitialized = true;
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task Authenticate()
+    {
+        try
+        {
+            if (_telegramWebApp == null)
+            {
+                _errorMessage = "Telegram Web App не инициализирован";
+                return;
+            }
+
+            var initData = await _telegramWebApp.InvokeAsync<string>("getInitData");
+            if (string.IsNullOrEmpty(initData))
+            {
+                _errorMessage = "Не удалось получить данные от Telegram";
+                return;
+            }
+
+            await ValidateAndSetUser(initData);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Ошибка при аутентификации");
+            _errorMessage = "Ошибка при аутентификации: " + ex.Message;
+        }
+    }
+
+    private async Task ValidateAndSetUser(string initData)
+    {
+        try
+        {
+            _user = await TelegramAuthService.ValidateAndGetUserAsync(initData);
+            
+            if (_user != null)
+            {
+                _errorMessage = string.Empty;
+            }
+            else
+            {
+                _errorMessage = "Не удалось валидировать данные пользователя. Убедитесь, что приложение открыто через Telegram.";
+            }
+            
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Ошибка при валидации пользователя");
+            _errorMessage = "Ошибка при валидации: " + ex.Message;
+            StateHasChanged();
+        }
+    }
+
+    private void Logout()
+    {
+        _user = null;
+        _errorMessage = string.Empty;
+    }
+}
+
